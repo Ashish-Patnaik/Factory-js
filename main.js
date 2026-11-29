@@ -12,8 +12,9 @@ import { buildAss, buildCaptionData } from './src/captions.js';
 import { narration } from './src/speech.js';
 import { Browser, ObscuraBrowser } from './src/browser.js';
 import { maxScroll, plan, planLoop, warmUp } from './src/scroll.js';
+import { recordVirtual, recordStepped, recordRealtime, recordTiled, extractVisualAssets } from './src/recorder.js';
 import { die, probe, validateUrl, probeLine, ev } from './src/utils.js';
-import { recordVirtual, recordStepped, recordRealtime, recordTiled } from './src/recorder.js';
+import { buildStoryboard } from './src/storyboard.js';
 import { EncoderSession } from './src/encoder/session.js';
 
 // fileURLToPath (not .pathname): on Windows pathname is '/D:/Factory%20js' - percent-encoded
@@ -168,11 +169,12 @@ function parse() {
     scroll_mode: 'smooth', pause_every: 0, pause_for: 1, browser: 'chromium', mode: null,
     capture: 'auto', timeout: 45, avatar_corner: 'bottom-right', avatar_size: 26.0,
     image_limit: 0, slide_seconds: 6.0, image_sources: 'all', kenburns: true,
-    script_seconds: 60, scraper: 'obscura', llm_model: 'gemini-3.5-flash-lite',
+    script_seconds: 40, scraper: 'obscura', llm_model: 'gemini-3.5-flash-lite',
     voice: 'M2', tts_model: 'hf://n4ze3m/tiny-voca', tts_quant: 'js', tts_lang: 'en',
     whisper_model: 'tiny', captions: true, cap_style: 'pop', cap_color: '#FFD700',
     cap_font: 'Anton', cap_size: 100, cap_position: 'low', cap_words: 4, cap_chars: 0,
     no_caps: false, separate: false, keep_files: false,
+    style: 'pro', bgm: true, sfx: true, brand: process.env.BRAND_HANDLE || '@Nerdysics',
   };
   let url = null, name = null;
   const choicesErr = (flag, v, allowed) =>
@@ -265,6 +267,12 @@ function parse() {
             case '--separate': g.separate = true; break;
             case '--keep-files': g.keep_files = true; break;
             case '--encoder-channel': g.encoder_channel = next(); break;
+            case '--style': g.style = next(); if (!['pro', 'raw'].includes(g.style)) choicesErr(a, g.style, ['pro', 'raw']); break;
+            case '--bgm': g.bgm = true; break;
+            case '--no-bgm': g.bgm = false; break;
+            case '--sfx': g.sfx = true; break;
+            case '--no-sfx': g.sfx = false; break;
+            case '--brand': g.brand = next(); break;
             case '--reddit': g.reddit = true; break;
             case '--video': g.reddit_video = true; break;
             case '--full': g.reddit_full = true; g.reddit_style_given = (g.reddit_style_given ?? 0) + 1; break;
@@ -366,7 +374,7 @@ function parse() {
     if (g.mobile) console.log('note: --long renders a 16:9 desktop video; ignoring --mobile');
     g.mobile = false;
     if (!(g.text || g.text_file)) g.narrate = true; // --long generates the long script itself
-    if (g.script_seconds === 60) g.script_seconds = 360; // untouched default -> 6 min
+    if (!g.script_seconds_given) g.script_seconds = 360; // untouched default -> 6 min
     g.warmup = true; // long pages must be fully loaded before a 5-7 min render
   }
 
@@ -447,6 +455,7 @@ function parse() {
     headed: g.headed && !g.headless, channel: g.channel ?? null, timeout: g.timeout,
     narrate: g.narrate, text, enhance: g.enhance, prompt: g.prompt ?? '',
     persona_file: g.persona, entertainment: g.entertainment,
+    style: g.style, bgm: g.bgm, sfx: g.sfx, brand: g.brand, title: '',
     script_seconds: g.script_seconds, script_only: g.script_only, scraper: g.scraper,
     obscura_path: g.obscura_path ?? null, private_net: g.allow_private_network,
     reddit_cookie: g.reddit_cookie ?? process.env.REDDIT_SESSION_COOKIE ?? null,
@@ -464,6 +473,7 @@ function parse() {
     gta_fit: g.gta_fit ?? 'crop', gta_game_audio: g.gta_game_audio ?? 0.12,
     yt_dlp_path: g.yt_dlp_path ?? null,
     encoder_channel: g.encoder_channel ?? null,
+    style: g.style, bgm: g.bgm, sfx: g.sfx, brand: g.brand, title: '',
   });
   return { cfg, g };
 }
@@ -551,11 +561,12 @@ async function run(cfg, work) {
   let assFile = null;
   let secs = 0.0;
   let script = null;
+  let words = [];
   if (cfg.narrate || cfg.text) {
     wav = path.join(work, 'speech.wav');
     const res = await narration(cfg, wav).catch((e) => die(String(e?.message ?? e)));
     ({ script, secs } = res);
-    const words = res.words;
+    words = res.words;
     const base = cfg.output.replace(/\.mp4$/i, '');
     if (cfg.script_only || cfg.keep_files) {
       fs.writeFileSync(base + '.txt', script + '\n');
@@ -659,6 +670,30 @@ async function run(cfg, work) {
     }
     if (cfg.warmup) await warmUp(page, Math.max(ah - 100, 100));
     const maxY = await maxScroll(page);
+    const usePro = cfg.style === 'pro' && Boolean(wav) && !cfg.long && !cfg.reddit_style && cfg.height > cfg.width;
+    if (usePro) {
+      const { ensureProFonts } = await import('./src/captions.js');
+      for (const f of await ensureProFonts()) {
+        await encoder.setFontFile(f.path, f.family, { weight: '400 900' });
+      }
+      const domAssets = await extractVisualAssets(page);
+      const totalS = cfg.start_delay + secs + cfg.pause;
+      const storyboard = buildStoryboard({
+        url: cfg.url,
+        title: cfg.title || domAssets.title,
+        script: script || cfg.text || '',
+        words,
+        totalS,
+        domAssets,
+        brand: cfg.brand || '@Nerdysics',
+        entertainment: cfg.entertainment,
+        bgm: cfg.bgm,
+        sfx: cfg.sfx,
+      });
+      console.log(`[pro] storyboard: ${storyboard.scenes.map((s) => s.type).join(' -> ')} ` +
+        `(theme: ${storyboard.themeKey}, bgm: ${storyboard.bgm ? 'on' : 'off'}, sfx: ${storyboard.sfx ? 'on' : 'off'})`);
+      await encoder.setStoryboard(storyboard, domAssets.heroImageB64);
+    }
     const nOut = wav ? Math.ceil((cfg.start_delay + secs + cfg.pause) * cfg.fps) : null;
     let ys;
     if (cfg.long) {
@@ -770,6 +805,7 @@ async function main() {
         console.log(`[agent] generating persona script & social metadata for ${cfg.url}`);
         pkg = await agent.generateContentPackage(cfg, cfg.url, content);
         cfg.text = pkg.script;
+        cfg.title = pkg.youtube?.title ?? '';
         cfg.narrate = false;
         cfg.output = baseOutput;
         cfg.speed = baseSpeed;

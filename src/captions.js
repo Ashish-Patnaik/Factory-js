@@ -37,6 +37,39 @@ export async function ensureFont(name = 'Anton') {
   return p;
 }
 
+const PRO_FONTS = [
+  {
+    family: 'Space Grotesk',
+    file: 'SpaceGrotesk.ttf',
+    url: 'https://raw.githubusercontent.com/google/fonts/main/ofl/spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf',
+  },
+  {
+    family: 'JetBrains Mono',
+    file: 'JetBrainsMono.ttf',
+    url: 'https://raw.githubusercontent.com/google/fonts/main/ofl/jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf',
+  },
+];
+
+export async function ensureProFonts() {
+  fs.mkdirSync(FONTS, { recursive: true });
+  const loaded = [];
+  for (const f of PRO_FONTS) {
+    const p = path.join(FONTS, f.file);
+    if (!fs.existsSync(p)) {
+      try {
+        const res = await fetch(f.url, { signal: AbortSignal.timeout(15000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        fs.writeFileSync(p, Buffer.from(await res.arrayBuffer()));
+        console.log(`[fonts] downloaded ${f.family}`);
+      } catch {
+        continue; // gracefully fall back to system fonts if offline
+      }
+    }
+    if (fs.existsSync(p)) loaded.push({ family: f.family, path: p });
+  }
+  return loaded;
+}
+
 // Width measurement with the real font when available (server-side canvas via the encoder page);
 // falls back to a conservative estimate so lines never overflow.
 export function makeMeasure(cfg, sizePx, outlinePx) {

@@ -1,6 +1,7 @@
 // recorder.js - frame capture from the target page (virtual time / stepped / realtime) feeding
 // the mediabunny encoder page. This is the Node port of recorder.py: identical planning inputs
 // and output framing, but the "ffmpeg image2pipe writer" is now the browser-side encoder.
+import sharp from 'sharp';
 import { SCROLL_JS, warmUp, maxScroll } from './scroll.js';
 import { ev, sleep } from './utils.js';
 
@@ -115,6 +116,103 @@ async function captureScreenshot(cdp, clip = null) {
     ? await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 92, clip, captureBeyondViewport: true })
     : await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 92 });
   return Buffer.from(res.data, 'base64');
+}
+// ---------------------------------------------------------------------------
+// DOM visual asset extraction for --style pro (zero AI calls):
+// grabs headline, best quotes, clean code/CLI lines, and the best hero/OG image.
+// ---------------------------------------------------------------------------
+const EXTRACT_VISUAL_ASSETS_JS = `() => {
+  const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const h1 = clean(document.querySelector('article h1, main h1, h1')?.innerText);
+  const title = h1 || clean(document.title);
+  const subtitle = clean(
+    document.querySelector('meta[property="og:description"], meta[name="description"]')?.content || ''
+  );
+
+  // Best punchy quotes from blockquotes, headings, or concise content paragraphs
+  const scope = document.querySelector('article, main, [role="main"]') || document.body;
+  const quotes = [];
+  const pushQ = (txt) => {
+    const c = clean(txt);
+    if (c.length >= 45 && c.length <= 150 && !/cookie|subscribe|sign in|privacy/i.test(c) && !quotes.includes(c)) {
+      quotes.push(c);
+    }
+  };
+  scope?.querySelectorAll('blockquote, h2, h3').forEach((el) => pushQ(el.innerText));
+  scope?.querySelectorAll('p').forEach((el) => { if (quotes.length < 4) pushQ(el.innerText); });
+
+  // Cleanest short code/CLI block on the page (2-6 readable lines, skips minified blobs)
+  let codeLines = [];
+  for (const pre of (scope?.querySelectorAll('pre') || [])) {
+    const rawLines = String(pre.innerText || '')
+      .split(/\\r?\\n/)
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim().length > 0 && l.trim().length <= 46);
+    if (rawLines.length >= 2 && rawLines.length <= 16) {
+      const hasJunk = rawLines.some((l) => /^\\s*[{\\[].{40,}/.test(l));
+      if (!hasJunk) {
+        codeLines = rawLines.slice(0, 6).map((l) => l.trim().slice(0, 44));
+        break;
+      }
+    }
+  }
+
+  // Best hero image / diagram (prefers og:image or largest real image inside main content)
+  let heroImageUrl =
+    document.querySelector('meta[property="og:image"], meta[name="twitter:image"]')?.content || '';
+  if (heroImageUrl && !/^https?:\\/\\//i.test(heroImageUrl)) {
+    try { heroImageUrl = new URL(heroImageUrl, location.href).href; } catch { heroImageUrl = ''; }
+  }
+  let bestArea = 0;
+  for (const img of (scope?.querySelectorAll('img') || [])) {
+    const src = img.currentSrc || img.src || '';
+    if (!/^https?:\\/\\//i.test(src) || /\\.svg(\\?|$)|avatar|icon|logo|badge|emoji/i.test(src)) continue;
+    const nw = img.naturalWidth || 0, nh = img.naturalHeight || 0;
+    const ar = nh > 0 ? nw / nh : 0;
+    if (nw >= 480 && nh >= 260 && ar >= 0.55 && ar <= 2.4 && nw * nh > bestArea) {
+      bestArea = nw * nh;
+      heroImageUrl = src;
+    }
+  }
+
+  return { title, subtitle, quote: quotes[0] || '', quote2: quotes[1] || '', codeLines, heroImageUrl };
+}`;
+
+export async function extractVisualAssets(page) {
+  let data = { title: '', subtitle: '', quote: '', quote2: '', codeLines: [], heroImageUrl: '' };
+  try {
+    data = await ev(page, EXTRACT_VISUAL_ASSETS_JS);
+  } catch { /* best effort */ }
+
+  let heroImageB64 = null;
+  if (data.heroImageUrl) {
+    try {
+      const res = await fetch(data.heroImageUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0 Chrome/131.0 Safari/537.36' },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) {
+        const raw = Buffer.from(await res.arrayBuffer());
+        if (raw.length >= 12_000 && raw.length <= 8 * 1024 * 1024) {
+          const meta = await sharp(raw).metadata();
+          if (meta.width >= 420 && meta.height >= 240) {
+            const jpg = await sharp(raw)
+              .rotate()
+              .resize({ width: 1080, height: 1080, fit: 'inside', withoutEnlargement: true })
+              .jpeg({ quality: 88 })
+              .toBuffer();
+            heroImageB64 = jpg.toString('base64');
+          }
+        }
+      }
+    } catch { /* silently skip unreachable hero images */ }
+  }
+
+  return {
+    ...data,
+    heroImageB64,
+    hasHeroImage: Boolean(heroImageB64),
+  };
 }
 
 // Deterministic render: browser time is frozen, then advanced exactly 1/fps s per frame; a frame

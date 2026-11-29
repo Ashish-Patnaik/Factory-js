@@ -127,12 +127,17 @@ export class EncoderHost {
 
   async initEncoder(opts) { return this.rpc('init', opts); }
 
-  async setFont(ttfBuffer) { return this.rpcBin('setFont', new Uint8Array(ttfBuffer)); }
+  async setFont(ttfBuffer, family = 'Anton', descriptors = {}) {
+    return this.rpcBin('setFont', new Uint8Array(ttfBuffer), family, descriptors);
+  }
 
   async setCaptions(data) { return this.rpc('setCaptions', data); }
 
   async setAvatar(gifBuffer, corner, sizePct) {
     return this.rpcBin('setAvatar', new Uint8Array(gifBuffer), corner, sizePct);
+  }
+  async setStoryboard(storyboard, heroImageB64 = null) {
+    return this.rpc('setStoryboard', storyboard, heroImageB64);
   }
 
   async start() { return this.rpc('start'); }

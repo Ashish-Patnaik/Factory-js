@@ -28,9 +28,9 @@ export class EncoderSession {
   }
 
   // ---- one-time setup -----------------------------------------------------
-  async setFontFile(ttfPath) {
+  async setFontFile(ttfPath, family = 'Anton', descriptors = {}) {
     if (ttfPath && fs.existsSync(ttfPath)) {
-      await this.host.setFont(fs.readFileSync(ttfPath));
+      await this.host.setFont(fs.readFileSync(ttfPath), family, descriptors);
     }
   }
 
@@ -42,6 +42,10 @@ export class EncoderSession {
   async setAvatarFile(gifPath, corner, sizePct) {
     await this.host.setAvatar(fs.readFileSync(gifPath), corner, sizePct);
   }
+  async setStoryboard(storyboard, heroImageB64 = null) {
+    if (storyboard) await this.host.setStoryboard(storyboard, heroImageB64);
+  }
+
 
   // ---- audio --------------------------------------------------------------
   // `wavPath`: voice-over file (16-bit mono, e.g. from the TTS). audioDelay = start_delay.

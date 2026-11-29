@@ -72,6 +72,11 @@ export function defaultConfig(overrides = {}) {
     cap_caps: true,
     separate: false,
     keep_files: false,
+    style: 'pro',          // pro (multi-scene motion graphics for 9:16 shorts) | raw (plain scroll)
+    bgm: true,             // subtle procedural dark-tech synth bed under voiceover
+    sfx: true,             // procedural transition whooshes, pops, ticks & CTA chime
+    brand: process.env.BRAND_HANDLE || '@Nerdysics',
+    title: '',       
     // --- gta 6 clips (--gta)
     gta: false,
     gta_sources: 'source-gta.md',

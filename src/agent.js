@@ -83,7 +83,7 @@ export async function discoverBestUrl(cfg, sourcesFile = 'sources.md', pickRando
       focus = '1. Represent a genuinely exciting, newly trending repo, tool, engineering deep-dive, major AI/tech ' +
         'story, or a big tech-meets-entertainment story (AI in films, streaming tech, anime industry...).\n' +
         `2. Have rich visual/text content on the landing page that will look great when scrolled in ${view}.\n` +
-        '3. Avoid generic homepages, login walls, or thin discussion threads without substance.';
+        '3. Avoid generic homepages, login walls, sponsored coding contests/challenges/giveaways ("Win $3k..."), or thin diary/listicle posts without concrete technical numbers or substance.';
     }
 
     const prompt = `You are an autonomous ${arena} content director scouting for the most viral, high-signal topic for a ${fmt}.
@@ -130,6 +130,8 @@ Return ONLY valid JSON in this exact format:
     return null;
   };
 
+  const PROMO_RE = /(devteam\/.*challenge|hackathon|giveaway|sweepstakes|win\s+\$|\$\d+k\s+prize|sponsored|partner\s+post)/i;
+
   if (pickRandom) {
     // Walk shuffled hubs one-by-one: if a hub is empty, rate-limited, or anti-bot protected,
     // seamlessly continue to the next hub instead of dying.
@@ -145,6 +147,7 @@ Return ONLY valid JSON in this exact format:
 
       const hubCandidates = [];
       for (const item of nested) {
+        if (PROMO_RE.test(`${item.title} ${item.url}`)) continue;
         if (!seen.has(item.url)) {
           seen.add(item.url);
           hubCandidates.push(item);
@@ -177,6 +180,7 @@ Return ONLY valid JSON in this exact format:
     }
     let added = 0;
     for (const item of nested) {
+      if (PROMO_RE.test(`${item.title} ${item.url}`)) continue;
       if (!seen.has(item.url)) {
         seen.add(item.url);
         candidates.push(item);
@@ -231,8 +235,12 @@ export async function generateContentPackage(cfg, url, pageContent) {
     ytTagsRule = '8-12 lowercase search keyword phrases (2-4 words each) a viewer would type to find this video, ordered by search volume';
   } else {
     role = 'autonomous short-form video creator and social media strategist';
-    lengthRule = `- The narration script MUST be spoken in under ${cfg.script_seconds} seconds ` +
-      `(MAXIMUM ${maxWords} words, target ${Math.floor(maxWords * 0.85)} words).`;
+    lengthRule = `- The narration script MUST run for 35-45 seconds when spoken ` +
+      `(target ${Math.floor(maxWords * 0.92)} words, MAXIMUM ${maxWords} words).\n` +
+      '- Structure it in 4 punchy beats: (1) immediate bold curiosity hook in sentence 1, ' +
+      '(2) concrete proof/numbers/benchmark from the source, ' +
+      '(3) how it works or your sharp Nerdysics opinion, ' +
+      '(4) 1-sentence takeaway + a short comment-driving question ending with "?".';
     ytTitleRule = 'Punchy curiosity-gap title under 70 chars';
     ytDescRule = `2-3 sentence high-retention description matching the persona. Include source: ${url}`;
     ytTagsRule = '5-8 lowercase search keyword phrases viewers would type';
