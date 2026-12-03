@@ -5,8 +5,6 @@ name: Reddit Viral Posts to Instagram
 on:
   schedule:
     - cron: '7 5 * * *'
-    - cron: '37 10 * * *'
-    - cron: '37 15 * * *'
   workflow_dispatch:
     inputs:
       style:
